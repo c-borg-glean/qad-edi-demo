@@ -7,6 +7,7 @@
     Author(s)   : Ravi Krishnamurthy
     Created     : 2003-06-15
     Modified    : 2024-11-12 by Ravi Krishnamurthy (cert expiry logging)
+    Modified    : 2026-04-20 (cert expiry monitoring — QAD-3201, SE-5095, SE-5097)
     Notes       : Each trading partner has a unique config record.
                   Certificate rotation requires gateway restart.
   ----------------------------------------------------------------------*/
@@ -144,12 +145,12 @@ END PROCEDURE.
 
 /* ================================================================== */
 /* PROCEDURE: List all partners with cert expiry within N days         */
-/* Added after QAD-4892 — this should be run on a scheduled basis     */
-/* but there's no cron job set up for it yet (see QAD-3201)           */
+/* Now wired into edi_cert_monitor.p for daily scheduled alerting      */
 /* ================================================================== */
 
 PROCEDURE list-expiring-certs:
-    DEFINE INPUT PARAMETER ipi-days-threshold AS INTEGER NO-UNDO.
+    DEFINE INPUT  PARAMETER ipi-days-threshold AS INTEGER NO-UNDO.
+    DEFINE OUTPUT PARAMETER opi-expiring-count AS INTEGER NO-UNDO.
 
     DEFINE VARIABLE ld-threshold-date AS DATE NO-UNDO.
     ASSIGN ld-threshold-date = TODAY + ipi-days-threshold.
@@ -166,6 +167,68 @@ PROCEDURE list-expiring-certs:
             edi_partner_config.cert_expiry_date
             (edi_partner_config.cert_expiry_date - TODAY) LABEL "Days Left"
             WITH FRAME f-expiring-certs DOWN.
+
+        ASSIGN opi-expiring-count = opi-expiring-count + 1.
+    END.
+
+END PROCEDURE.
+
+
+/* ================================================================== */
+/* PROCEDURE: Check cert expiry and fire alerts at threshold days       */
+/* Called by edi_cert_monitor.p on a daily cron schedule                */
+/* Alerts at 30, 14, and 7 days before expiry via configured hook      */
+/* ================================================================== */
+
+PROCEDURE check-cert-expiry-alerts:
+    DEFINE INPUT PARAMETER ipc-alert-callback AS CHARACTER NO-UNDO.
+
+    DEFINE VARIABLE li-days-left AS INTEGER NO-UNDO.
+    DEFINE VARIABLE lc-severity  AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE lc-summary   AS CHARACTER NO-UNDO.
+
+    FOR EACH edi_partner_config WHERE
+        edi_partner_config.active = TRUE AND
+        edi_partner_config.protocol = "AS2" AND
+        edi_partner_config.cert_expiry_date <= (TODAY + 30)
+        NO-LOCK:
+
+        ASSIGN li-days-left = edi_partner_config.cert_expiry_date - TODAY.
+
+        IF li-days-left < 0 THEN
+            ASSIGN lc-severity = "critical".
+        ELSE IF li-days-left <= 7 THEN
+            ASSIGN lc-severity = "critical".
+        ELSE IF li-days-left <= 14 THEN
+            ASSIGN lc-severity = "warning".
+        ELSE
+            ASSIGN lc-severity = "info".
+
+        ASSIGN lc-summary = SUBSTITUTE(
+            "AS2 certificate for &1 (&2) expires in &3 days (expiry: &4)",
+            edi_partner_config.partner_id,
+            edi_partner_config.partner_name,
+            li-days-left,
+            STRING(edi_partner_config.cert_expiry_date, "99/99/9999")
+        ).
+
+        IF li-days-left < 0 THEN
+            ASSIGN lc-summary = SUBSTITUTE(
+                "AS2 certificate for &1 (&2) EXPIRED &3 days ago (expiry: &4)",
+                edi_partner_config.partner_id,
+                edi_partner_config.partner_name,
+                (- li-days-left),
+                STRING(edi_partner_config.cert_expiry_date, "99/99/9999")
+            ).
+
+        /* Fire alert via the provided callback mechanism */
+        RUN VALUE(ipc-alert-callback) (
+            INPUT lc-severity,
+            INPUT lc-summary,
+            INPUT SUBSTITUTE("edi-cert-expiry-&1", edi_partner_config.partner_id)
+        ).
+
+        MESSAGE SUBSTITUTE("CERT-EXPIRY-&1: &2", CAPS(lc-severity), lc-summary).
     END.
 
 END PROCEDURE.

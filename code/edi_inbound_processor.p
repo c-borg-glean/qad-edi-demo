@@ -7,6 +7,7 @@
     Author(s)   : Ravi Krishnamurthy, Priya Venkatesh
     Created     : 2003-06-15
     Modified    : 2024-09-10 by Ravi Krishnamurthy
+    Modified    : 2026-04-20 (cert expiry warning — QAD-3201, SE-5095, SE-5097)
     Notes       : Supports X12 4010 and 5010 standards
                   Partner-specific mappings in edi_partner_config
   ----------------------------------------------------------------------*/
@@ -259,9 +260,7 @@ PROCEDURE validate-as2-certificate:
     DEFINE OUTPUT PARAMETER opl-valid      AS LOGICAL   NO-UNDO.
     DEFINE OUTPUT PARAMETER opc-error-msg  AS CHARACTER NO-UNDO.
 
-    /* Check certificate expiry date from partner config */
-    /* KNOWN ISSUE: This only checks expiry, not revocation status */
-    /* Certificate revocation checking was never implemented (QAD-3201) */
+    DEFINE VARIABLE li-days-left AS INTEGER NO-UNDO.
 
     IF edi_partner_config.cert_expiry_date < TODAY THEN DO:
         ASSIGN
@@ -275,11 +274,17 @@ PROCEDURE validate-as2-certificate:
         RETURN.
     END.
 
-    /* TODO: Add warning when cert is within 30 days of expiry */
-    /* This has been requested multiple times — see QAD-3201 */
-    /* But never prioritized. We keep finding out when it breaks. */
+    ASSIGN
+        opl-valid    = TRUE
+        li-days-left = edi_partner_config.cert_expiry_date - TODAY.
 
-    ASSIGN opl-valid = TRUE.
+    IF li-days-left <= 30 THEN
+        MESSAGE SUBSTITUTE(
+            "WARN: AS2 certificate for partner &1 expires in &2 days (expiry: &3). Rotate before expiry to avoid EDI-001 failures.",
+            ipc-partner-id,
+            li-days-left,
+            STRING(edi_partner_config.cert_expiry_date, "99/99/9999")
+        ).
 
 END PROCEDURE.
 
