@@ -172,6 +172,69 @@ END PROCEDURE.
 
 
 /* ================================================================== */
+/* PROCEDURE: Proactive certificate expiry monitoring (QAD-3201)       */
+/* Checks all active AS2 partners and fires PagerDuty alerts for       */
+/* certificates expiring within the warning threshold.                 */
+/* Intended to be called from the scheduled error handler agent.       */
+/* ================================================================== */
+
+PROCEDURE check-cert-expiry-alerts:
+    DEFINE INPUT PARAMETER ipi-warn-days      AS INTEGER   NO-UNDO.
+    DEFINE INPUT PARAMETER ipc-pd-endpoint    AS CHARACTER NO-UNDO.
+    DEFINE INPUT PARAMETER ipc-pd-routing-key AS CHARACTER NO-UNDO.
+
+    DEFINE VARIABLE ld-threshold-date    AS DATE      NO-UNDO.
+    DEFINE VARIABLE li-days-left         AS INTEGER   NO-UNDO.
+    DEFINE VARIABLE lc-severity          AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE lc-payload           AS LONGCHAR  NO-UNDO.
+    DEFINE VARIABLE lc-response          AS LONGCHAR  NO-UNDO.
+
+    ASSIGN ld-threshold-date = TODAY + ipi-warn-days.
+
+    FOR EACH edi_partner_config WHERE
+        edi_partner_config.active = TRUE AND
+        edi_partner_config.protocol = "AS2" AND
+        edi_partner_config.cert_expiry_date <= ld-threshold-date
+        NO-LOCK:
+
+        ASSIGN li-days-left = edi_partner_config.cert_expiry_date - TODAY.
+
+        IF li-days-left < 0 THEN
+            ASSIGN lc-severity = "critical".
+        ELSE IF li-days-left <= 7 THEN
+            ASSIGN lc-severity = "critical".
+        ELSE
+            ASSIGN lc-severity = "warning".
+
+        ASSIGN lc-payload = SUBSTITUTE(
+            '~{"routing_key":"&1","event_action":"trigger","dedup_key":"cert-expiry-&2","payload":~{"summary":"AS2 certificate for partner &3 (&4) &5. Expiry date: &6.","severity":"&7","source":"qad-edi-cert-monitor"~}~}',
+            ipc-pd-routing-key,
+            edi_partner_config.partner_id,
+            edi_partner_config.partner_id,
+            edi_partner_config.partner_name,
+            (IF li-days-left < 0 THEN "has EXPIRED" ELSE SUBSTITUTE("expires in &1 days", li-days-left)),
+            STRING(edi_partner_config.cert_expiry_date, "99/99/9999"),
+            lc-severity
+        ).
+
+        RUN util/http_post.p (
+            INPUT ipc-pd-endpoint,
+            INPUT lc-payload,
+            INPUT "application/json",
+            OUTPUT lc-response
+        ).
+
+        MESSAGE SUBSTITUTE("Cert expiry alert (&1): partner &2, expires &3 (&4 days)",
+                            lc-severity,
+                            edi_partner_config.partner_id,
+                            STRING(edi_partner_config.cert_expiry_date, "99/99/9999"),
+                            li-days-left).
+    END.
+
+END PROCEDURE.
+
+
+/* ================================================================== */
 /* PROCEDURE: Log certificate changes for audit trail                  */
 /* ================================================================== */
 
