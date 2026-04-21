@@ -259,9 +259,8 @@ PROCEDURE validate-as2-certificate:
     DEFINE OUTPUT PARAMETER opl-valid      AS LOGICAL   NO-UNDO.
     DEFINE OUTPUT PARAMETER opc-error-msg  AS CHARACTER NO-UNDO.
 
-    /* Check certificate expiry date from partner config */
-    /* KNOWN ISSUE: This only checks expiry, not revocation status */
-    /* Certificate revocation checking was never implemented (QAD-3201) */
+    DEFINE VARIABLE li-days-until-expiry AS INTEGER NO-UNDO.
+    DEFINE VARIABLE li-warn-threshold    AS INTEGER NO-UNDO INIT 30.
 
     IF edi_partner_config.cert_expiry_date < TODAY THEN DO:
         ASSIGN
@@ -275,11 +274,31 @@ PROCEDURE validate-as2-certificate:
         RETURN.
     END.
 
-    /* TODO: Add warning when cert is within 30 days of expiry */
-    /* This has been requested multiple times — see QAD-3201 */
-    /* But never prioritized. We keep finding out when it breaks. */
+    ASSIGN
+        opl-valid            = TRUE
+        li-days-until-expiry = edi_partner_config.cert_expiry_date - TODAY.
 
-    ASSIGN opl-valid = TRUE.
+    IF li-days-until-expiry <= li-warn-threshold THEN DO:
+        MESSAGE SUBSTITUTE(
+            "WARNING: AS2 certificate for partner &1 expires in &2 days (on &3). Contact partner to obtain renewed certificate.",
+            ipc-partner-id,
+            li-days-until-expiry,
+            STRING(edi_partner_config.cert_expiry_date, "99/99/9999")
+        ).
+
+        CREATE edi_error_log.
+        ASSIGN
+            edi_error_log.partner_id    = ipc-partner-id
+            edi_error_log.error_code    = "EDI-001-WARN"
+            edi_error_log.error_message = SUBSTITUTE(
+                "Certificate expiring in &1 days for partner &2 (expires &3)",
+                li-days-until-expiry,
+                ipc-partner-id,
+                STRING(edi_partner_config.cert_expiry_date, "99/99/9999")
+            )
+            edi_error_log.error_time    = NOW
+            edi_error_log.raw_message   = "".
+    END.
 
 END PROCEDURE.
 

@@ -24,6 +24,7 @@ DEFINE VARIABLE gc-pagerduty-routing-key AS CHARACTER NO-UNDO
 DEFINE VARIABLE gi-dlq-alert-threshold  AS INTEGER   NO-UNDO INIT 10.
 DEFINE VARIABLE gd-error-rate-threshold AS DECIMAL   NO-UNDO INIT 5.0.  /* percent */
 DEFINE VARIABLE gi-error-rate-window    AS INTEGER   NO-UNDO INIT 15.   /* minutes */
+DEFINE VARIABLE hCertMonitor            AS HANDLE    NO-UNDO.
 
 
 /* ================================================================== */
@@ -146,6 +147,15 @@ PROCEDURE check-alert-thresholds:
                               STRING(ld-error-rate, ">>9.9"), gi-error-rate-window, gd-error-rate-threshold),
             INPUT "edi-error-rate"
         ).
+
+    /* Proactive certificate expiry monitoring (QAD-3201) */
+    RUN edi/edi_partner_config.p PERSISTENT SET hCertMonitor.
+    RUN check-cert-expiry-alerts IN hCertMonitor (
+        INPUT 30,
+        INPUT gc-pagerduty-endpoint,
+        INPUT gc-pagerduty-routing-key
+    ).
+    DELETE OBJECT hCertMonitor NO-ERROR.
 
 END PROCEDURE.
 
