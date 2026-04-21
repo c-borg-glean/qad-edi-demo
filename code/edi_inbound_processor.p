@@ -259,25 +259,41 @@ PROCEDURE validate-as2-certificate:
     DEFINE OUTPUT PARAMETER opl-valid      AS LOGICAL   NO-UNDO.
     DEFINE OUTPUT PARAMETER opc-error-msg  AS CHARACTER NO-UNDO.
 
-    /* Check certificate expiry date from partner config */
-    /* KNOWN ISSUE: This only checks expiry, not revocation status */
-    /* Certificate revocation checking was never implemented (QAD-3201) */
+    DEFINE VARIABLE li-days-until-expiry AS INTEGER NO-UNDO.
+
+    ASSIGN li-days-until-expiry = edi_partner_config.cert_expiry_date - TODAY.
 
     IF edi_partner_config.cert_expiry_date < TODAY THEN DO:
         ASSIGN
             opl-valid     = FALSE
             opc-error-msg = SUBSTITUTE(
-                "Certificate expired for partner &1. Expiry date: &2. Current date: &3",
+                "EDI-001 AS2 HANDSHAKE FAILURE: Certificate expired for partner &1. "
+                + "Expired &2 day(s) ago (expiry date: &3). "
+                + "Resolution: Obtain renewed certificate from partner's EDI team, "
+                + "update via edi_update_cert.p, then coordinate gateway restart with #platform-ops.",
                 ipc-partner-id,
-                STRING(edi_partner_config.cert_expiry_date, "99/99/9999"),
-                STRING(TODAY, "99/99/9999")
+                STRING(ABS(li-days-until-expiry)),
+                STRING(edi_partner_config.cert_expiry_date, "99/99/9999")
             ).
         RETURN.
     END.
 
-    /* TODO: Add warning when cert is within 30 days of expiry */
-    /* This has been requested multiple times — see QAD-3201 */
-    /* But never prioritized. We keep finding out when it breaks. */
+    /* Log warning when cert is within 30 days of expiry */
+    IF li-days-until-expiry <= 30 THEN DO:
+        DEFINE VARIABLE lc-warn-severity AS CHARACTER NO-UNDO.
+        IF li-days-until-expiry <= 7 THEN
+            ASSIGN lc-warn-severity = "CRITICAL".
+        ELSE IF li-days-until-expiry <= 14 THEN
+            ASSIGN lc-warn-severity = "WARNING".
+        ELSE
+            ASSIGN lc-warn-severity = "INFO".
+
+        MESSAGE SUBSTITUTE("CERT-EXPIRY-&1: Partner &2 certificate expires in &3 days (&4). "
+            + "Proactively obtain renewed cert to avoid EDI-001 handshake failures.",
+            lc-warn-severity, ipc-partner-id,
+            STRING(li-days-until-expiry),
+            STRING(edi_partner_config.cert_expiry_date, "99/99/9999")).
+    END.
 
     ASSIGN opl-valid = TRUE.
 
