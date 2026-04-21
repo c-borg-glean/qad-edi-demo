@@ -104,10 +104,12 @@ PROCEDURE update-partner-certificate:
         edi_partner_config.modified_date      = TODAY
         edi_partner_config.modified_by        = ipc-updated-by.
 
-    /* WARNING: The new certificate will NOT take effect until the */
-    /* EDI Gateway service is restarted. The gateway caches certs  */
-    /* at startup. Contact #platform-ops for gateway restart.      */
+    /* The new certificate will NOT take effect until the EDI Gateway  */
+    /* is restarted. The gateway caches certs at startup.              */
+    /* Contact #platform-ops on Slack for gateway restart.             */
+    /* Use edi_update_cert.p CLI tool for certificate rotations.       */
     MESSAGE "Certificate updated. GATEWAY RESTART REQUIRED for changes to take effect.".
+    MESSAGE "Contact #platform-ops on Slack to schedule gateway restart.".
 
 END PROCEDURE.
 
@@ -144,8 +146,8 @@ END PROCEDURE.
 
 /* ================================================================== */
 /* PROCEDURE: List all partners with cert expiry within N days         */
-/* Added after QAD-4892 — this should be run on a scheduled basis     */
-/* but there's no cron job set up for it yet (see QAD-3201)           */
+/* Added after QAD-4892. Now runs daily via edi_cert_monitor.p        */
+/* and cron/edi_cert_monitor_cron.sh (QAD-3201 resolved).             */
 /* ================================================================== */
 
 PROCEDURE list-expiring-certs:
